@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.6
+
+Multi-provider fleet capacity and routing, OpenCode & Gemini CLI ledger ingestion, `qswap codex run` parallel sessions, M5 wait-vs-switch & lifecycle hooks, and Workmesh menu bar integration.
 
 - `qswap where [--json]` and `qswap route [--task KIND] [--caller PROVIDER] [--exclude LIST] [--require-cli] [--json]` report multi-provider fleet capacity and subscription ROI (`roi.multiplier` vs monthly plan cost) across Claude Code, Codex, OpenCode (`opencode.db`), Gemini CLI, Antigravity (dual Gemini + Claude/GPT pools), Grok Bot, and installed coding agents (Cursor, Copilot, Windsurf, Amp, Aider, Cline), ranking providers by task affinity, remaining headroom, and reset/credit expiry urgency. Every `where`, `route`, and menu bar refresh writes a secret-free `~/.ai-quota-swap/fleet_status.json` (mode `0600`).
 - The menu bar adds an **Other AI tools** section and a **Workmesh** submenu showing live delegation pool state, sharing level, and quick toggles.
