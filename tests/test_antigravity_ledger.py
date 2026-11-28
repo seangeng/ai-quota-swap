@@ -41,6 +41,10 @@ def test_parse_antigravity_line_and_pricing() -> None:
     assert prices.lookup("gemini-4-neon-high") is not None
     assert prices.lookup("gemini-4-hydrogen-tiered-high") is not None
     assert prices.lookup("grok-4") is not None
+    astra = prices.lookup("gpt-6.2-astra")
+    assert astra is not None and astra[1].input == 8.0 and astra[1].output == 40.0
+    sol = prices.lookup("gpt-6.2-sol")
+    assert sol is not None and sol[1].input == 2.0 and sol[1].output == 10.0
 
 
 def test_scanner_reads_antigravity_transcripts(tmp_path: Path) -> None:

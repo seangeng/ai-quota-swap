@@ -167,8 +167,10 @@ ANTHROPIC_LONG: dict[str, Price] = {
 # ANTHROPIC_LONG price.
 LONG_PROMPT_MODELS: dict[str, int] = {"claude-haiku-5-5": 100_000}
 
-# OpenAI Standard tier, short context, 2026-11-10.
+# OpenAI Standard tier, short context (<=272K tokens).
 OPENAI: dict[str, Price] = {
+    "gpt-6.2-astra": _o(8, 0.40, 40, 10, 20),
+    "gpt-6.2-sol": _o(2, 0.10, 10, 2.50, 5),
     "gpt-6-astra": _o(10, 1, 50, 12.50, 25),
     "gpt-6.1-sol": _o(2, 0.10, 10, 2.50, 5),
     "gpt-6.1-terra": _o(1, 0.05, 5, 1.25, 2.50),
