@@ -143,6 +143,14 @@ def get_gemini_home() -> Path:
     return Path.home() / ".gemini"
 
 
+def get_antigravity_home() -> Path:
+    """Return Antigravity's data directory (``$ANTIGRAVITY_HOME`` or ``~/.gemini/antigravity``)."""
+    env = os.environ.get("ANTIGRAVITY_HOME")
+    if env:
+        return Path(os.path.expanduser(env))
+    return Path.home() / ".gemini" / "antigravity"
+
+
 def get_legacy_backup_root() -> Path:
     """Return the legacy (pre-XDG) backup root: ``~/.ai-quota-swap``."""
     return Path.home() / LEGACY_BACKUP_DIRNAME

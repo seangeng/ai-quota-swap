@@ -365,6 +365,7 @@ def _codex_event(
 
 OPENCODE_ACCOUNT = "opencode"
 GEMINI_ACCOUNT = "gemini"
+ANTIGRAVITY_ACCOUNT = "antigravity"
 
 
 def parse_opencode_message(
@@ -486,3 +487,47 @@ def parse_gemini_session(raw: bytes, path_hint: str = "") -> list[Event]:
             )
         )
     return events
+
+
+# -- Antigravity (~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl)
+
+
+def parse_antigravity_line(raw: bytes, session_id: str, project: str = "") -> Event | None:
+    """Turn one ``PLANNER_RESPONSE`` line from an Antigravity transcript into an Event."""
+    if b'"PLANNER_RESPONSE"' not in raw:
+        return None
+    if b'"input_tokens"' not in raw and b'"output_tokens"' not in raw:
+        return None
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict) or obj.get("type") != "PLANNER_RESPONSE":
+        return None
+    inp = _int(obj.get("input_tokens"))
+    out = _int(obj.get("output_tokens"))
+    read = _int(obj.get("cache_read_tokens"))
+    w5 = _int(obj.get("cache_write_tokens"))
+    if not (inp or out or read or w5):
+        return None
+    ts = parse_iso(obj.get("created_at"))
+    if ts is None:
+        return None
+    model = obj.get("model")
+    model_str = model if isinstance(model, str) and model else _NOT_A_MODEL
+    step = obj.get("step_index")
+    step_key = str(step) if isinstance(step, int) and not isinstance(step, bool) else str(ts)
+    return Event(
+        key=key_hash("antigravity", session_id, step_key),
+        ts=ts,
+        model=model_str,
+        project=project or "",
+        session=session_id,
+        input=inp,
+        output=out,
+        cache_read=read,
+        cache_write_5m=w5,
+        cache_write_1h=0,
+        reasoning=0,
+        account=ANTIGRAVITY_ACCOUNT,
+    )
