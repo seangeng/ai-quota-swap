@@ -2056,3 +2056,75 @@ class CodexSwitcher:
             )
         except Exception as e:
             self._logger.warning(f"Post-switch poll re-plan failed (switch succeeded): {e}")
+
+    # -- isolated parallel sessions (qswap codex run) ----------------------------
+
+    def _session_profile_dir(self, number: str, email: str) -> Path:
+        slug = "".join(c if c.isalnum() else "-" for c in email.lower()).strip("-")[:32] or "acct"
+        return self.backup_dir / "sessions" / f"{number}-{slug}"
+
+    def _prepare_session_home(self, number: str, email: str, raw_creds: bytes, *, share_config: bool) -> Path:
+        profile = self._session_profile_dir(number, email)
+        profile.mkdir(parents=True, exist_ok=True)
+        if sys.platform != "win32":
+            os.chmod(profile, 0o700)
+        atomic_write_bytes(profile / "auth.json", raw_creds, mode=0o600)
+        if share_config:
+            default_home = codex_auth.codex_home()
+            if not _same_dir(profile, default_home):
+                for name in ("config.toml", "instructions.md", "skills"):
+                    src = default_home / name
+                    dst = profile / name
+                    if src.exists() and not dst.exists() and not dst.is_symlink():
+                        try:
+                            os.symlink(src, dst)
+                        except OSError:
+                            if src.is_file():
+                                shutil.copy2(src, dst)
+        return profile
+
+    def run_session(
+        self,
+        identifier: str,
+        extra_args: list[str] | None = None,
+        *,
+        share_config: bool = True,
+    ) -> int:
+        """Launch ``codex`` in an isolated ``CODEX_HOME`` for one managed account.
+
+        Never touches the live ``~/.codex/auth.json``. If Codex refreshes the
+        profile's ``auth.json`` for the same identity during the session, the
+        refreshed copy is synced back to qswap's saved credentials file.
+        """
+        data = self._require_registry()
+        number = self._resolve(data, identifier)
+        acct = data["accounts"][number]
+        email = str(acct.get("email") or "")
+        cred_path = self._credential_path(number)
+        try:
+            raw_creds = cred_path.read_bytes()
+        except FileNotFoundError:
+            raise ConfigError(
+                f"Account #{number} ({email}) has no saved login. Run: qswap codex login"
+            ) from None
+        saved_login = codex_auth.try_parse_login(raw_creds)
+        profile = self._prepare_session_home(number, email, raw_creds, share_config=share_config)
+        result = codex_processes.run_codex(profile, list(extra_args or ()))
+        if result.returncode is None:
+            raise CodexLoginError(f"Could not launch codex: {result.detail}")
+        # Sync back refreshed tokens if identity still matches.
+        try:
+            updated_raw = (profile / "auth.json").read_bytes()
+            if updated_raw != raw_creds:
+                updated_login = codex_auth.try_parse_login(updated_raw)
+                if (
+                    saved_login is not None
+                    and updated_login is not None
+                    and updated_login.user_id == saved_login.user_id
+                    and updated_login.account_id == saved_login.account_id
+                ):
+                    with FileLock(self.lock_file):
+                        atomic_write_bytes(cred_path, updated_raw, mode=0o600)
+        except OSError:
+            pass
+        return result.returncode

@@ -295,3 +295,11 @@ See [usage.md](usage.md).
 ## Doctor
 
 Each check has a stable `id` (`claude.cli`, `claude.login`, `claude.managed`, `claude.settings`, `claude.key_helper`, `claude.key_watch`, `claude.active_number`, `claude.profile_settings`, `claude.api_key_helper`, `claude.settings_env`, `claude.other_settings`, `claude.env`, `claude.api_key_sessions`, `claude.session_records`, `codex.cli`, `codex.storage`, `codex.login`, `codex.managed`, `data.dir`, `data.permissions`, `data.store`, `menubar.service`, `menubar.running`, `menubar.location`, `menubar.platform`, `auto.claude`, `auto.codex`, `install.python`, `install.method`, with `--online` `network.anthropic` and `network.chatgpt`, and `GROUP.error` for a check that could not run), its `group`, `status` (`pass`, `warn`, `fail` or `skip`), `summary`, and `fix`, the command to run, or `null`. Which checks appear depends on the machine. `counts` tallies the statuses; `online` says whether the network checks ran. See [troubleshooting.md](troubleshooting.md).
+
+### `qswap where --json` and `qswap route --json`
+
+`qswap where --json` prints the secret-free fleet snapshot written to `~/.ai-quota-swap/fleet_status.json`: `schemaVersion`, `updatedAt`, `updatedAtMs`, `todayUsd`, `sevenDayUsd`, `roi` (`monthlyPlanUsd`, `sevenDayValueUsd`, `projectedMonthlyUsd`, `multiplier`), `providers` (keyed by provider id: `claude`, `codex`, `opencode`, `gemini`, `antigravity`, `grok`, plus any installed optional providers), `recommendations` (keyed by task kind), and `alerts`.
+
+`qswap route --json` prints `schemaVersion`, `task`, `caller`, `best` (top `RouteChoice` or `null`), and `ranked` (ordered list of `{provider, score, headroomPct, bucket, reason, cli, harnessAgent, expiringCredits, resetsInSec}`).
+
+`qswap usage --provider` accepts `claude`, `codex`, `opencode`, or `gemini`; with no `--provider` flag, `qswap usage` aggregates all four providers. `qswap auto --json` may also emit `no-switch` with `reason: "wait-for-reset"` when `autoswitch.waitMinutes` holds a switch for an imminent reset.

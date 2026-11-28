@@ -43,12 +43,17 @@ from ai_quota_swap.ledger.pricing import (
     PRICES_FETCHED,
     PriceTable,
 )
-from ai_quota_swap.ledger.readers import DESKTOP_ACCOUNT
+from ai_quota_swap.ledger.readers import DESKTOP_ACCOUNT, GEMINI_ACCOUNT, OPENCODE_ACCOUNT
 from ai_quota_swap.ledger.store import LedgerStore
 
 GROUPINGS = ("day", "model", "account", "project", "provider", "session")
-PROVIDERS = ("claude", "codex")
-PROVIDER_LABELS = {"claude": "Claude Code", "codex": "Codex"}
+PROVIDERS = ("claude", "codex", "opencode", "gemini")
+PROVIDER_LABELS = {
+    "claude": "Claude Code",
+    "codex": "Codex",
+    "opencode": "OpenCode",
+    "gemini": "Gemini CLI",
+}
 UNATTRIBUTED = ""
 #: Ends the label of an account qswap does not manage.
 NOT_MANAGED = " (not managed)"
@@ -221,6 +226,10 @@ class Accounts:
             return "unattributed", None, ""
         if key == DESKTOP_ACCOUNT:
             return "Claude desktop app", None, ""
+        if key == OPENCODE_ACCOUNT:
+            return "OpenCode", None, ""
+        if key == GEMINI_ACCOUNT:
+            return "Gemini CLI", None, ""
         email, _, _org = key.partition("|")
         prefix = provider if show_provider else None
         info = self.by_key.get((provider or "", key))

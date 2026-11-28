@@ -33,7 +33,7 @@ from ai_quota_swap.printer import accent, bolded, dimmed, error, say, warning
 PROG = "qswap codex"
 
 #: Verbs of the next milestones: refused with "not available yet".
-NOT_YET = ("run",)
+NOT_YET: tuple[str, ...] = ()
 
 LOGOUT_WARNING = (
     "Never run `codex logout` on a login qswap has saved: it signs the login\n"
@@ -64,6 +64,7 @@ Accounts
   list                  every Codex account and its usage
   status                the live Codex login
   switch [ACCOUNT]      switch to an account, or to the next one
+  run ACCOUNT [-- ARGS] run codex in an isolated CODEX_HOME for ACCOUNT
   add                   save the current Codex login as an account
   login                 log in another account and save it
   remove ACCOUNT        stop managing an account
@@ -464,6 +465,46 @@ def _login(argv: list[str]) -> None:
     _run(args, lambda s: s.login_new_account(tail, slot=args.slot, alias=args.alias))
 
 
+def _run_session(argv: list[str]) -> None:
+    if "--" in argv:
+        split = argv.index("--")
+        head, tail = argv[:split], argv[split + 1:]
+    else:
+        head, tail = argv, []
+    parser = _parser(
+        "run",
+        "Run codex with one saved account in an isolated CODEX_HOME, without "
+        "changing the live ~/.codex login. Useful for parallel Codex sessions.",
+        epilog="""examples:
+  qswap codex run 2
+  qswap codex run work -- exec "summarize README.md"
+  qswap codex run 1 --no-share-config
+""",
+    )
+    parser.add_argument("account", metavar="ACCOUNT", help="number, email or alias")
+    parser.add_argument(
+        "--no-share-config",
+        action="store_true",
+        help="do not link config.toml, instructions.md, or skills from ~/.codex",
+    )
+    args, unknown = parser.parse_known_args(head)
+    if not args.account:
+        parser.error("'run' requires a non-empty ACCOUNT")
+    extra = [*unknown, *tail]
+    code: list[int] = [0]
+
+    def action(s):
+        code[0] = s.run_session(
+            args.account,
+            extra,
+            share_config=not args.no_share_config,
+        )
+
+    _run(args, action)
+    if code[0]:
+        sys.exit(code[0])
+
+
 def _auto(argv: list[str]) -> None:
     """``qswap codex auto``: ``cli``'s auto command over the Codex switcher."""
     from ai_quota_swap import cli
@@ -483,6 +524,7 @@ def _reset(argv: list[str]) -> None:
 _VERBS: dict[str, Callable[[list[str]], None]] = {
     "add": _add,
     "login": _login,
+    "run": _run_session,
     "auto": _auto,
     "reset": _reset,
     "resets": _reset,

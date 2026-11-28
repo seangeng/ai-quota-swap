@@ -76,6 +76,12 @@ class AutoSwitchSettings:
     # 5h/7d windows still have headroom. None = account-wide 5h/7d only
     # (default).
     model: str | None = None
+    # Wait-vs-switch (M5): when the active account's binding window resets
+    # within ``wait_minutes`` AND the best alternate has less than
+    # ``wait_min_headroom_pct`` headroom, stay and wait for the reset instead
+    # of jumping to a tight alternate. 0 disables the wait check (default).
+    wait_minutes: float = 0.0
+    wait_min_headroom_pct: float = 15.0
     # Where these settings were read from (``load_engine_settings``), so a
     # running engine follows the file for what it re-reads every check
     # (``autoswitch.includeApiKeyAccounts``, decision EM11), and the fields
@@ -220,6 +226,20 @@ class LoginSettings:
     notify_days: int = 3
 
 
+@dataclass(frozen=True)
+class HookSettings:
+    """Lifecycle shell hooks for the auto-switch engine (``hooks`` section).
+
+    Each hook is an optional shell command run asynchronously with ``QSWAP_*``
+    environment variables (never tokens or credentials) when the matching event
+    fires (skipped in ``--dry-run``).
+    """
+
+    on_switch: str | None = None
+    on_limit: str | None = None
+    on_reset: str | None = None
+
+
 _SECTION_DEFAULT_SOURCES = {
     "autoswitch": AutoSwitchSettings,
     "ui": UiSettings,
@@ -229,6 +249,7 @@ _SECTION_DEFAULT_SOURCES = {
     "resets": ResetSettings,
     "codex": CodexSettings,
     "login": LoginSettings,
+    "hooks": HookSettings,
 }
 
 
@@ -312,6 +333,14 @@ SETTING_SPECS: dict[str, SettingSpec] = {
             help="Also switch on these models' weekly limits (e.g. Fable, Fable,Opus, or all)",
         ),
         SettingSpec(
+            "autoswitch", "waitMinutes", "wait_minutes", "float", 0.0, 120.0,
+            help="Wait for the active reset when it is within this many minutes and the best alternate is tight (0: off)",
+        ),
+        SettingSpec(
+            "autoswitch", "waitMinHeadroomPct", "wait_min_headroom_pct", "float", 0.0, 100.0,
+            help="Best-alternate headroom threshold below which autoswitch.waitMinutes waits instead of switching",
+        ),
+        SettingSpec(
             "ui", "theme", "theme", "choice", choices=("dark", "light", "auto"),
             help="Color theme; auto follows the terminal background",
         ),
@@ -373,6 +402,18 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         SettingSpec(
             "login", "notifyDays", "notify_days", "int", 0, 30,
             help="The menu bar warns this many days before a login runs out, and again in its last day (0: never)",
+        ),
+        SettingSpec(
+            "hooks", "onSwitch", "on_switch", "string",
+            help="Shell command run after an automatic switch (QSWAP_PROVIDER, QSWAP_FROM_ACCOUNT, QSWAP_TO_ACCOUNT)",
+        ),
+        SettingSpec(
+            "hooks", "onLimit", "on_limit", "string",
+            help="Shell command run when all managed accounts are exhausted (QSWAP_PROVIDER, QSWAP_EARLIEST_RESET_AT)",
+        ),
+        SettingSpec(
+            "hooks", "onReset", "on_reset", "string",
+            help="Shell command run after auto-switch spends a usage reset (QSWAP_PROVIDER, QSWAP_ACCOUNT, QSWAP_GRANT)",
         ),
     )
 }
@@ -666,6 +707,28 @@ def load_login_settings(backup_root: Path) -> LoginSettings:
     return LoginSettings(notify_days=int(min(max(value, spec.lo), spec.hi)))
 
 
+def load_hook_settings(backup_root: Path) -> HookSettings:
+    """Load the hooks section; missing/corrupt/blank values stay None."""
+    raw = _read_raw(settings_path(backup_root))
+    section = raw.get("hooks")
+    default = HookSettings()
+    if not isinstance(section, dict):
+        return default
+    kwargs = {}
+    for spec in SETTING_SPECS.values():
+        if spec.section != "hooks" or spec.json_key not in section:
+            continue
+        value = section[spec.json_key]
+        if isinstance(value, str) and value.strip():
+            kwargs[spec.field] = value.strip()
+        elif value is not None:
+            _logger.warning(
+                "settings.json: %s expects a non-empty command string, got %r; ignoring",
+                spec.dotted, value,
+            )
+    return dataclasses.replace(default, **kwargs)
+
+
 def load_engine_settings(backup_root: Path, provider_id: str = "claude") -> AutoSwitchSettings:
     """The ``autoswitch`` settings one provider's engine runs on.
 
@@ -865,6 +928,7 @@ def effective_settings(backup_root: Path) -> list[tuple[SettingSpec, object, boo
         "resets": load_reset_settings(backup_root),
         "codex": load_codex_settings(backup_root),
         "login": load_login_settings(backup_root),
+        "hooks": load_hook_settings(backup_root),
     }
     rows = []
     for spec in SETTING_SPECS.values():

@@ -18,6 +18,8 @@ autoswitch.includeApiKeyAccounts  false        (default)
 autoswitch.unhealthyTicks         3            (default)
 autoswitch.watchLoginExpiry       true         (default)
 autoswitch.model                  (none)       (default)
+autoswitch.waitMinutes            0            (default)
+autoswitch.waitMinHeadroomPct     15           (default)
 ui.theme                          auto         (default)
 run.shareHistory                  true         (default)
 updates.check                     true         (default)
@@ -33,6 +35,9 @@ resets.beforeSwitch               false        (default)
 codex.restartDaemon               true         (default)
 codex.threshold                   99           (default)
 login.notifyDays                  3            (default)
+hooks.onSwitch                    (none)       (default)
+hooks.onLimit                     (none)       (default)
+hooks.onReset                     (none)       (default)
 ```
 
 Change one, read it back, and return it to its default:
@@ -83,6 +88,8 @@ Flags override settings for one run. `qswap auto --threshold 80` switches at 80%
 | `autoswitch.unhealthyTicks` | `3` | Checks in a row on which the active account's usage cannot be read before auto-switch moves to another account. A whole number from 1 to 100. | `qswap config set autoswitch.unhealthyTicks 5` |
 | `autoswitch.watchLoginExpiry` | `true` | Watch the date each saved login ends. An account whose login ends within 2 hours, or whose date has passed, is picked only when no other account qualifies, and in the 15 minutes before its date the active account is left for another with room whose login lasts. `qswap login N` renews a login. Accounts with no end date (API keys, setup-tokens, Codex) are not affected. `true` or `false`. | `qswap config set autoswitch.watchLoginExpiry false` |
 | `autoswitch.model` | `(none)` | Also switch when one of these models' weekly limits is reached: one name (`Fable`), several (`Fable,Opus`) or `all`, as the per-model rows of `qswap list` name them. Not set: only the 5-hour and 7-day windows count. | `qswap config set autoswitch.model Fable` |
+| `autoswitch.waitMinutes` | `0` | Wait instead of switching when the active account's binding window resets within this many minutes and the best alternate has less headroom than `autoswitch.waitMinHeadroomPct`. `0` turns this off. A number from 0 to 120. | `qswap config set autoswitch.waitMinutes 10` |
+| `autoswitch.waitMinHeadroomPct` | `15` | Minimum headroom (percent free) an alternate needs before auto-switch jumps to it while the active account resets within `autoswitch.waitMinutes`. A number from 0 to 100. | `qswap config set autoswitch.waitMinHeadroomPct 20` |
 
 ### Usage resets (both providers)
 
@@ -109,6 +116,14 @@ Flags override settings for one run. `qswap auto --threshold 80` switches at 80%
 | Setting | Default | Meaning | Change it |
 |---|---|---|---|
 | `login.notifyDays` | `3` | The menu bar posts a notification when a subscription login comes within this many days of running out, and one more in its last day. Each names the account and both ways to renew it: *Sign in again* in the menu, and `qswap login N`. `0` turns them off. A whole number from 0 to 30. | `qswap config set login.notifyDays 5` |
+
+### Lifecycle hooks
+
+| Setting | Default | Meaning | Change it |
+|---|---|---|---|
+| `hooks.onSwitch` | `(none)` | Shell command run asynchronously after an automatic switch, with sanitized `QSWAP_HOOK_EVENT`, `QSWAP_PROVIDER`, `QSWAP_FROM_ACCOUNT`, `QSWAP_TO_ACCOUNT`, and `QSWAP_TRIGGER` environment variables. Skipped in `--dry-run`. | `qswap config set hooks.onSwitch echo switched` |
+| `hooks.onLimit` | `(none)` | Shell command run asynchronously when all managed accounts are exhausted, with `QSWAP_HOOK_EVENT`, `QSWAP_PROVIDER`, and `QSWAP_EARLIEST_RESET_AT`. | `qswap config set hooks.onLimit echo exhausted` |
+| `hooks.onReset` | `(none)` | Shell command run asynchronously after auto-switch spends a usage reset, with `QSWAP_HOOK_EVENT`, `QSWAP_PROVIDER`, `QSWAP_ACCOUNT`, and `QSWAP_GRANT`. | `qswap config set hooks.onReset echo reset` |
 
 ### Sessions
 
