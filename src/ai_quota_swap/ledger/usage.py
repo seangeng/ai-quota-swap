@@ -83,6 +83,8 @@ def searched_dirs(config: ScanConfig, providers: tuple[str, ...]) -> tuple[str, 
         dirs.append(config.opencode_db.parent)
     if "gemini" in providers:
         dirs.extend(config.gemini_roots)
+    if "antigravity" in providers:
+        dirs.extend(config.antigravity_roots)
     return tuple(home_path(d) for d in dirs)
 
 
@@ -189,7 +191,7 @@ def run_usage(
         if rescan:
             store.reset()
         if scan or rescan:
-            providers = (provider,) if provider else ("claude", "codex", "opencode", "gemini")
+            providers = (provider,) if provider else ("claude", "codex", "opencode", "gemini", "antigravity")
             # The report's first hour, as build_report computes it.
             window = None if rescan or scan_all else day_bounds(since, until)[0] * 3600
             show = tty_progress() if progress else None

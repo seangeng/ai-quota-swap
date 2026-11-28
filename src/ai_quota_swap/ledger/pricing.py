@@ -201,6 +201,10 @@ OPENAI: dict[str, Price] = {
 
 # Google Gemini API Standard tier, short context (<=200k tokens).
 GOOGLE: dict[str, Price] = {
+    "gemini-4-neon": _o(2.50, 0.25, 15.00),
+    "gemini-4-hydrogen": _o(1.25, 0.125, 10.00),
+    "gemini-4-pro": _o(2.50, 0.25, 15.00),
+    "gemini-4-flash": _o(0.50, 0.05, 3.00),
     "gemini-3-pro": _o(2.00, 0.20, 12.00),
     "gemini-3-flash": _o(0.50, 0.05, 3.00),
     "gemini-3.1-pro": _o(2.00, 0.20, 12.00),
@@ -209,6 +213,15 @@ GOOGLE: dict[str, Price] = {
     "gemini-2.5-flash": _o(0.30, 0.03, 2.50),
     "gemini-2.5-flash-lite": _o(0.10, 0.01, 0.40),
     "gemini-2.0-flash": _o(0.10, 0.025, 0.40),
+}
+
+# xAI Grok API standard pricing.
+XAI: dict[str, Price] = {
+    "grok-4": _o(3.00, 0.75, 15.00),
+    "grok-4-fast": _o(0.20, 0.05, 0.50),
+    "grok-code-fast-1": _o(0.20, 0.02, 1.50),
+    "grok-3": _o(3.00, 0.75, 15.00),
+    "grok-3-mini": _o(0.30, 0.075, 0.50),
 }
 
 # DeepSeek API standard pricing (also matches OpenCode DeepSeek models).
@@ -223,10 +236,12 @@ DEEPSEEK: dict[str, Price] = {
     "deepseek-r1": _o(0.55, 0.14, 2.19),
 }
 
-BUNDLED: dict[str, Price] = {**ANTHROPIC, **OPENAI, **GOOGLE, **DEEPSEEK}
+BUNDLED: dict[str, Price] = {**ANTHROPIC, **OPENAI, **GOOGLE, **XAI, **DEEPSEEK}
 
 _SNAPSHOT = re.compile(r"^[-@]\d{4}")
-_VARIANT_SUFFIX = re.compile(r"-(?:preview|exp|latest|abliterated)(?:-[a-z0-9.-]+)?$")
+_VARIANT_SUFFIX = re.compile(
+    r"-(?:preview|exp|latest|abliterated|tiered|high|medium|low)(?:-[a-z0-9.-]+)?$"
+)
 _BEDROCK_SUFFIX = re.compile(r"-v\d+(:\d+)?$")
 _PRICE_FIELDS = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
 

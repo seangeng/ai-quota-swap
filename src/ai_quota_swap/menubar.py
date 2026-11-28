@@ -1843,9 +1843,20 @@ def _other_ai_rows(inp: MenuInput) -> list[Row]:
             parts.append(f"{hr:.0f}% free")
         elif info.get("bucket"):
             parts.append(str(info["bucket"]))
-        if pid == "antigravity" and info.get("modelPools"):
-            parts.append("Gemini + Claude/GPT")
+        if pid == "antigravity":
+            active_n = info.get("activeSessions")
+            if isinstance(active_n, int) and active_n > 0:
+                parts.append(f"{active_n} active")
+            if info.get("modelPools"):
+                parts.append("Gemini + Claude/GPT")
+        elif pid == "grok":
+            active_n = info.get("activeSessions")
+            if isinstance(active_n, int) and active_n > 0:
+                parts.append(f"{active_n} active")
         elif pid == "opencode":
+            active_n = info.get("activeSessions")
+            if isinstance(active_n, int) and active_n > 0:
+                parts.append(f"{active_n} active")
             models = info.get("models")
             if isinstance(models, list) and models:
                 parts.append(str(models[0]))

@@ -583,6 +583,47 @@ def _collect_gemini(
     }
 
 
+def read_antigravity_stats(agy_dir: Path, *, now: float | None = None) -> dict[str, Any]:
+    """Read live session counts and latest activity from Antigravity's SQLite DB (read-only)."""
+    now_ts = time.time() if now is None else now
+    out: dict[str, Any] = {
+        "available": False,
+        "sessionCount": 0,
+        "activeSessions": 0,
+        "lastActiveAt": None,
+    }
+    db_path = agy_dir / "conversation_summaries.db"
+    if not db_path.exists():
+        return out
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.5)
+        rows = conn.execute(
+            "SELECT status, not_fully_idle, nesting_depth, last_modified_time "
+            "FROM conversation_summaries WHERE killed = 0 ORDER BY last_modified_time DESC LIMIT 50"
+        ).fetchall()
+    except sqlite3.Error:
+        return out
+    finally:
+        if conn is not None:
+            conn.close()
+    out["available"] = True
+    newest_ts: float = 0.0
+    for status, not_idle, depth, mod_raw in rows:
+        if int(depth or 0) > 0:
+            continue
+        out["sessionCount"] += 1
+        mod_ts = _parse_iso_ts(str(mod_raw).replace(" ", "T")) if mod_raw else None
+        if mod_ts is not None and mod_ts > newest_ts:
+            newest_ts = mod_ts
+        is_running = str(status or "") == "CASCADE_RUN_STATUS_RUNNING" or bool(not_idle)
+        if is_running and (mod_ts is None or (now_ts - mod_ts) <= 600):
+            out["activeSessions"] += 1
+    if newest_ts > 0:
+        out["lastActiveAt"] = _iso_utc(newest_ts)
+    return out
+
+
 def _collect_antigravity(
     home: Path,
     extra_cfg: dict[str, Any],
@@ -592,8 +633,10 @@ def _collect_antigravity(
 ) -> dict[str, Any]:
     app_exists = _app_exists(apps_dir, "Antigravity.app", "Antigravity IDE.app")
     cli_found = bool(shutil.which("agy"))
+    agy_dir = home / ".gemini" / "antigravity"
     state_dir = home / ".gemini" / "antigravity-ide"
-    installed = app_exists or cli_found or state_dir.exists() or (home / ".gemini" / "antigravity").exists() or bool(extra_cfg.get("enabled"))
+    stats = read_antigravity_stats(agy_dir, now=now)
+    installed = app_exists or cli_found or state_dir.exists() or agy_dir.exists() or bool(extra_cfg.get("enabled"))
 
     override = extra_cfg.get("headroomPct")
     if isinstance(override, (int, float)):
@@ -637,9 +680,32 @@ def _collect_antigravity(
         "resetCountdown": _human_countdown(resets_in_sec),
         "expiringResets": [],
         "apiKeyFallbackAvailable": False,
+        "activeSessions": stats["activeSessions"],
         "monthlyPlanUsd": extra_cfg.get("monthlyPlanUsd", 200.0 if installed else None),
-        "lastReadAt": _iso_utc(now) if installed else None,
+        "lastReadAt": stats["lastActiveAt"] or (_iso_utc(now) if installed else None),
     }
+
+
+def _pid_alive(pid: object) -> bool:
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if sys.platform == "win32":
+        import ctypes
+
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
 
 
 def _collect_grok(
@@ -655,12 +721,23 @@ def _collect_grok(
     installed = app_exists or grokbot_dir.exists() or cli_found or bool(extra_cfg.get("enabled"))
 
     daemon_log = grokbot_dir / "local-exec-daemon.log"
+    daemon_state = _read_json(grokbot_dir / "local-exec-daemon.json")
     last_active: str | None = None
-    try:
-        if daemon_log.exists():
-            last_active = _iso_utc(daemon_log.stat().st_mtime)
-    except OSError:
-        pass
+    active_sessions = 0
+    serving_ms = daemon_state.get("servingAt")
+    if isinstance(serving_ms, (int, float)) and serving_ms > 0:
+        serving_ts = float(serving_ms) / 1000.0
+        last_active = _iso_utc(serving_ts)
+        inflight = daemon_state.get("inflightCount")
+        if _pid_alive(daemon_state.get("pid")) and (now - serving_ts) <= 180:
+            if isinstance(inflight, int) and inflight > 0:
+                active_sessions = inflight
+    if last_active is None:
+        try:
+            if daemon_log.exists():
+                last_active = _iso_utc(daemon_log.stat().st_mtime)
+        except OSError:
+            pass
 
     override = extra_cfg.get("headroomPct")
     if isinstance(override, (int, float)):
@@ -694,6 +771,7 @@ def _collect_grok(
         "resetCountdown": _human_countdown(resets_in_sec),
         "expiringResets": [],
         "apiKeyFallbackAvailable": bool(os.environ.get("XAI_API_KEY")),
+        "activeSessions": active_sessions,
         "monthlyPlanUsd": extra_cfg.get("monthlyPlanUsd", 200.0 if installed else None),
         "lastReadAt": last_active or (_iso_utc(now) if installed else None),
     }

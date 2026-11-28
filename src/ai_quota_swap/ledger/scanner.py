@@ -46,6 +46,7 @@ from ai_quota_swap.ledger.readers import (
     Event,
     OwnerNote,
     new_codex_state,
+    parse_antigravity_line,
     parse_claude_line,
     parse_codex_line,
     parse_gemini_session,
@@ -143,6 +144,7 @@ class ScanConfig:
     codex_roots: list[Path] = field(default_factory=list)
     opencode_db: Path | None = None
     gemini_roots: list[Path] = field(default_factory=list)
+    antigravity_roots: list[Path] = field(default_factory=list)
 
 
 def _same_dir(a: Path, b: Path) -> bool:
@@ -204,6 +206,7 @@ def default_config(data_root: Path, registry: dict | None = None) -> ScanConfig:
         codex_roots=codex_roots,
         opencode_db=paths.get_opencode_db_path(),
         gemini_roots=[paths.get_gemini_home() / "tmp"],
+        antigravity_roots=[paths.get_antigravity_home() / "brain"],
     )
 
 
@@ -362,6 +365,7 @@ class Scanner:
             claude_files: list[tuple[str, str | None]] = []
             codex_threads: dict[str, list[str]] = {}
             gemini_files: list[str] = []
+            antigravity_files: list[str] = []
             if "claude" in providers:
                 for root in self.config.claude_roots:
                     for path in _walk(root.path, lambda n: n.endswith(".jsonl"), self._unlisted):
@@ -385,16 +389,26 @@ class Scanner:
                         self._unlisted,
                     ):
                         gemini_files.append(path)
+            if "antigravity" in providers:
+                for root in self.config.antigravity_roots:
+                    for path in _walk(
+                        root,
+                        lambda n: n == "transcript.jsonl",
+                        self._unlisted,
+                    ):
+                        antigravity_files.append(path)
             # One stat per file, in parallel; it follows symlinks, so the
             # mtime is the target's: the bytes a read would see.
             stats = _stat_all(
                 [p for p, _a in claude_files]
                 + [p for c in codex_threads.values() for p in c]
                 + gemini_files
+                + antigravity_files
             )
             claude_cursors = self.store.cursors("claude") if claude_files else {}
             codex_cursors = self.store.cursors("codex") if codex_threads else {}
             gemini_cursors = self.store.cursors("gemini") if gemini_files else {}
+            antigravity_cursors = self.store.cursors("antigravity") if antigravity_files else {}
             # What to read: (mtime, cursor key, provider, path, stat, files,
             # account); files counts a Codex thread's copies. Newest first.
             work: list[tuple[int, str, str, str, os.stat_result, int, str | None]] = []
@@ -422,6 +436,14 @@ class Scanner:
                     continue
                 if not self._outside_window(st, cutoff_ns, gemini_cursors.get(path), path):
                     work.append((st.st_mtime_ns, path, "gemini", path, st, 1, None))
+            for path in antigravity_files:
+                st = stats[path]
+                if st is None:
+                    self.stats.files_seen += 1
+                    self._missing(path)
+                    continue
+                if not self._outside_window(st, cutoff_ns, antigravity_cursors.get(path), path):
+                    work.append((st.st_mtime_ns, path, "antigravity", path, st, 1, None))
             work.sort(key=lambda w: (-w[0], w[1]))
             self._total_files = self.stats.files_seen + sum(w[5] for w in work)
             for _mtime, key, provider, path, st, files, account in work:
@@ -431,6 +453,8 @@ class Scanner:
                     self._codex_thread(key, path, st, files, codex_cursors.get(key))
                 elif provider == "gemini":
                     self._gemini_file(path, gemini_cursors.get(key), st)
+                elif provider == "antigravity":
+                    self._antigravity_file(path, antigravity_cursors.get(key), st)
             if "opencode" in providers and self.config.opencode_db is not None:
                 self._opencode_db(self.config.opencode_db, cutoff_ns)
             self._flush()
@@ -704,6 +728,63 @@ class Scanner:
         self._batch.cursors[path] = ("gemini", inode, size, mtime, len(raw), None)
         if self._batch_full():
             self._flush()
+        self._maybe_progress()
+
+    # -- Antigravity (brain/<id>/.system_generated/logs/transcript.jsonl) -----
+
+    def _antigravity_file(
+        self, path: str, cursor: tuple | None, st: os.stat_result
+    ) -> None:
+        self.stats.files_seen += 1
+        inode, size, mtime = _ino(st), st.st_size, st.st_mtime_ns
+        offset = 0
+        if cursor is not None:
+            c_inode, c_size, c_mtime, c_offset, _state = cursor
+            if c_inode == inode and c_size == size and c_mtime == mtime:
+                return
+            if c_inode == inode and c_offset and size >= c_offset:
+                offset = c_offset
+        # Path layout: <antigravity>/brain/<session_id>/.system_generated/logs/transcript.jsonl
+        p = Path(path)
+        parts = p.parts
+        session_id = ""
+        for idx in range(len(parts) - 1, -1, -1):
+            if parts[idx] == "brain" and idx + 1 < len(parts):
+                session_id = parts[idx + 1]
+                break
+        if not session_id:
+            session_id = p.parent.name
+        try:
+            f = open(path, "rb")
+        except OSError:
+            self._missing(path)
+            return
+        self.stats.files_read += 1
+        with f:
+            pos = 0
+            if offset:
+                try:
+                    f.seek(offset - 1)
+                    if f.read(1) == b"\n":
+                        pos = offset
+                    else:
+                        f.seek(0)
+                except OSError:
+                    f.seek(0)
+            for raw in f:
+                if not raw.endswith(b"\n"):
+                    break
+                pos += len(raw)
+                self.stats.bytes_read += len(raw)
+                self._batch.bytes += len(raw)
+                ev = parse_antigravity_line(raw, session_id)
+                if ev is not None:
+                    self._batch.events.append(("antigravity", ev))
+                if self._batch_full():
+                    self._batch.cursors[path] = ("antigravity", inode, None, mtime, pos, None)
+                    self._flush()
+                    self._maybe_progress()
+            self._batch.cursors[path] = ("antigravity", inode, size, mtime, pos, None)
         self._maybe_progress()
 
     # -- OpenCode (SQLite opencode.db) ----------------------------------------
