@@ -597,7 +597,7 @@ def read_antigravity_stats(agy_dir: Path, *, now: float | None = None) -> dict[s
         return out
     conn: sqlite3.Connection | None = None
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.5)
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.5)
         rows = conn.execute(
             "SELECT status, not_fully_idle, nesting_depth, last_modified_time "
             "FROM conversation_summaries WHERE killed = 0 ORDER BY last_modified_time DESC LIMIT 50"
@@ -689,6 +689,16 @@ def _collect_antigravity(
 def _pid_alive(pid: object) -> bool:
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False
+    if pid == os.getpid():
+        return True
+    if sys.platform == "win32":
+        import ctypes
+
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return True
     try:
         os.kill(pid, 0)
         return True
