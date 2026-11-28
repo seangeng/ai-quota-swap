@@ -2599,9 +2599,10 @@ class TestCodexPrefix:
     @pytest.mark.parametrize(
         "argv, message",
         [
-            (["codex", "run", "2"], "qswap codex run is not available yet"),
-            # auto and reset exist since M2b; with nothing managed they still
-            # stop in one line, before any engine or network work.
+            # auto, reset, and run stop in one line with nothing managed, before
+            # any engine or network work.
+            (["codex", "run", "2"],
+             "No Codex accounts are managed yet. Run codex login, then: qswap codex add"),
             (["codex", "auto", "--once"],
              "No Codex accounts are managed yet. Run codex login, then: qswap codex add"),
             (["codex", "reset"],
@@ -2642,12 +2643,12 @@ class TestCodexPrefix:
         claude_cls.assert_not_called()
 
     def test_unsupported_verb_json_prints_the_error_envelope(self, capsys):
-        code, _ = self._run_main(["codex", "run", "--json"])
+        code, _ = self._run_main(["codex", "usage", "--json"])
         assert code == 1
         assert json.loads(capsys.readouterr().out) == {
             "schemaVersion": 1,
             "error": {"type": "FeatureUnavailableError",
-                      "message": "qswap codex run is not available yet"},
+                      "message": "Codex usage is part of qswap usage: qswap usage --provider codex"},
         }
 
     def test_codex_auto_json_with_nothing_managed_prints_the_error_envelope(self, capsys):

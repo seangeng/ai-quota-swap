@@ -111,7 +111,7 @@ two Codex accounts.
   saves it, so the live login is never signed out). `qswap usage` also notices a Codex login
   changed outside qswap. Spending a credit is tested against a fake server only; the first
   real spend is the maintainer's to make.
-- [ ] M2c: `qswap codex run`, one `CODEX_HOME` per account, for parallel accounts.
+- [x] M2c: `qswap codex run`, one `CODEX_HOME` per account, for parallel accounts.
 
 Rules: qswap never refreshes a Codex login, never runs `codex logout`, and copies login
 records byte for byte.
@@ -171,9 +171,9 @@ Design: [docs/design/api-accounts.md](docs/design/api-accounts.md). Guide:
 
 - [x] One reset policy across providers: Codex credits follow the same `resets.*` settings.
 - [x] `where` and `route`: secret-free multi-provider fleet snapshot (`fleet_status.json`) and urgency-weighted routing across Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, Grok, and installed coding agents ([docs/design/fleet.md](docs/design/fleet.md)).
-- [ ] Wait or switch: don't jump to an account with 1% left when the active one resets in 40
-  minutes.
-- [ ] Hooks: run a user command on switch, limit reached, and reset used.
+- [x] Wait or switch: don't jump to an account with 1% left when the active one resets in 40
+  minutes (`autoswitch.waitMinutes`, `autoswitch.waitMinHeadroomPct`).
+- [x] Hooks: run a user command on switch, limit reached, and reset used (`hooks.onSwitch`, `hooks.onLimit`, `hooks.onReset`).
 
 ### M6. Surfaces
 

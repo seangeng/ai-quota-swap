@@ -125,6 +125,24 @@ def get_codex_data_dir(backup_root: Path | None = None) -> Path:
     return (backup_root if backup_root is not None else get_backup_root()) / "codex"
 
 
+def get_opencode_db_path() -> Path:
+    """Return OpenCode's SQLite database (``$XDG_DATA_HOME/opencode/opencode.db`` or ``~/.local/share/opencode/opencode.db``)."""
+    xdg = os.environ.get("XDG_DATA_HOME", "")
+    if xdg:
+        xdg_path = Path(os.path.expanduser(xdg))
+        if xdg_path.is_absolute():
+            return xdg_path / "opencode" / "opencode.db"
+    return Path.home() / ".local" / "share" / "opencode" / "opencode.db"
+
+
+def get_gemini_home() -> Path:
+    """Return Gemini CLI's home directory (``$GEMINI_CLI_HOME`` or ``~/.gemini``)."""
+    env = os.environ.get("GEMINI_CLI_HOME")
+    if env:
+        return Path(os.path.expanduser(env))
+    return Path.home() / ".gemini"
+
+
 def get_legacy_backup_root() -> Path:
     """Return the legacy (pre-XDG) backup root: ``~/.ai-quota-swap``."""
     return Path.home() / LEGACY_BACKUP_DIRNAME

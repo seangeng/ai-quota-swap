@@ -206,6 +206,23 @@ def run_codex_login(home: Path, args: list[str]) -> LoginRun:
     return LoginRun(proc.returncode)
 
 
+def run_codex(home: Path, args: list[str]) -> LoginRun:
+    """Run ``codex [args]`` with ``CODEX_HOME=home`` on the user's terminal.
+
+    Used by ``qswap codex run ACCOUNT`` to launch an isolated parallel Codex
+    session without touching the default ``~/.codex/auth.json``.
+    """
+    exe = clis.find_cli("codex")
+    if exe is None:
+        return LoginRun(None, "codex is not on PATH")
+    env = {**os.environ, "CODEX_HOME": str(home)}
+    try:
+        proc = spawn.run([exe, *args], env=env, check=False)
+    except OSError as e:
+        return LoginRun(None, str(e))
+    return LoginRun(proc.returncode)
+
+
 def restart_background_server(home: Path, timeout: float = RESTART_TIMEOUT_S) -> RestartResult:
     """``codex app-server daemon restart`` on ``home``. Never raises."""
     exe = clis.find_cli("codex")

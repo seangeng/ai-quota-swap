@@ -359,3 +359,130 @@ def _codex_event(
         cache_write_1h=0,
         reasoning=reasoning,
     )
+
+
+# -- OpenCode (opencode.db session_message) -----------------------------------
+
+OPENCODE_ACCOUNT = "opencode"
+GEMINI_ACCOUNT = "gemini"
+
+
+def parse_opencode_message(
+    msg_id: str,
+    session_id: str,
+    time_created_ms: int | float | None,
+    data_raw: str | bytes,
+    project: str = "",
+) -> Event | None:
+    """Turn one assistant row from OpenCode's ``session_message`` table into an Event."""
+    if not msg_id:
+        return None
+    try:
+        obj = json.loads(data_raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(obj, dict):
+        return None
+    tokens = obj.get("tokens")
+    if not isinstance(tokens, dict):
+        return None
+    inp = _int(tokens.get("input"))
+    out = _int(tokens.get("output"))
+    reasoning = _int(tokens.get("reasoning"))
+    cache = tokens.get("cache")
+    if isinstance(cache, dict):
+        read = _int(cache.get("read"))
+        w5 = _int(cache.get("write"))
+    else:
+        read, w5 = 0, 0
+    if not (inp or out or read or w5 or reasoning):
+        return None
+    model_obj = obj.get("model")
+    if isinstance(model_obj, dict):
+        model = str(model_obj.get("id") or _NOT_A_MODEL)
+    elif isinstance(model_obj, str) and model_obj:
+        model = model_obj
+    else:
+        model = _NOT_A_MODEL
+    time_obj = obj.get("time")
+    ts_ms = None
+    if isinstance(time_obj, dict):
+        ts_ms = time_obj.get("completed") or time_obj.get("created")
+    if ts_ms is None:
+        ts_ms = time_created_ms
+    if not isinstance(ts_ms, (int, float)) or isinstance(ts_ms, bool) or ts_ms <= 0:
+        return None
+    ts = float(ts_ms) / 1000.0 if ts_ms > 1e11 else float(ts_ms)
+    return Event(
+        key=key_hash("opencode", msg_id),
+        ts=ts,
+        model=model,
+        project=project or "",
+        session=session_id or "",
+        input=inp,
+        output=out,
+        cache_read=read,
+        cache_write_5m=w5,
+        cache_write_1h=0,
+        reasoning=reasoning,
+        account=OPENCODE_ACCOUNT,
+    )
+
+
+# -- Gemini CLI (~/.gemini/tmp/*/chats/session-*.json) ------------------------
+
+
+def parse_gemini_session(raw: bytes, path_hint: str = "") -> list[Event]:
+    """Turn one Gemini CLI chat session JSON file into token Events."""
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(doc, dict):
+        return []
+    messages = doc.get("messages")
+    if not isinstance(messages, list):
+        return []
+    session_id = str(doc.get("sessionId") or path_hint or "")
+    project = str(doc.get("projectHash") or doc.get("cwd") or "")
+    events: list[Event] = []
+    for idx, msg in enumerate(messages):
+        if not isinstance(msg, dict):
+            continue
+        tokens = msg.get("tokens")
+        if not isinstance(tokens, dict):
+            continue
+        inp = _int(tokens.get("input"))
+        out = _int(tokens.get("output"))
+        cached = _int(tokens.get("cached"))
+        thoughts = _int(tokens.get("thoughts"))
+        # Gemini CLI reports cached tokens separately or inside input; clamp fresh input.
+        fresh_in = max(0, inp - cached) if inp >= cached else inp
+        if not (fresh_in or out or cached or thoughts):
+            continue
+        ts = parse_iso(msg.get("timestamp"))
+        if ts is None:
+            ts = parse_iso(doc.get("lastUpdated")) or parse_iso(doc.get("startTime"))
+        if ts is None:
+            continue
+        model = msg.get("model")
+        model_str = model if isinstance(model, str) and model else _NOT_A_MODEL
+        mid = msg.get("id")
+        msg_key = str(mid) if isinstance(mid, str) and mid else str(idx)
+        events.append(
+            Event(
+                key=key_hash("gemini", session_id, msg_key),
+                ts=ts,
+                model=model_str,
+                project=project,
+                session=session_id,
+                input=fresh_in,
+                output=out,
+                cache_read=cached,
+                cache_write_5m=0,
+                cache_write_1h=0,
+                reasoning=thoughts,
+                account=GEMINI_ACCOUNT,
+            )
+        )
+    return events

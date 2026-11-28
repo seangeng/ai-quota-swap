@@ -81,7 +81,12 @@ from ai_quota_swap.poll_policy import (
     RESET_SLACK_S,
     binding_pct,
 )
-from ai_quota_swap.settings import AutoSwitchSettings, atomic_write_json, parse_model_names
+from ai_quota_swap.settings import (
+    AutoSwitchSettings,
+    atomic_write_json,
+    load_hook_settings,
+    parse_model_names,
+)
 from ai_quota_swap.switcher import ClaudeAccountSwitcher
 from ai_quota_swap.usage_store import STALE_OK_S, due_candidate, plan_oversleeps_interval
 
@@ -4224,6 +4229,34 @@ class AutoSwitchEngine:
                 scale=settings.threshold,
             ),
         )
+        # Wait-vs-switch (M5): when the active account's binding window resets
+        # soon and the best alternate is tight, hold and wait for the reset
+        # rather than jumping into a nearly exhausted account.
+        if (
+            settings.wait_minutes > 0
+            and trigger in ("proactive", "at-limit")
+            and ordered
+            and left_snapshot[1] is not None
+        ):
+            reset_in = left_snapshot[1] - decided_now
+            best_hr = headroom.get(ordered[0])
+            if (
+                0 < reset_in <= settings.wait_minutes * 60.0
+                and best_hr is not None
+                and best_hr < settings.wait_min_headroom_pct
+            ):
+                mins = max(1, int(round(reset_in / 60.0)))
+                self._emit(
+                    NoSwitchEvent(
+                        reason="wait-for-reset",
+                        wait_s=reset_in,
+                        detail=(
+                            f"active account resets in {mins}m and best alternate "
+                            f"has only {best_hr:.0f}% headroom; waiting"
+                        ),
+                    )
+                )
+                return TickOutcome.NO_ACTION
         transient_failure = False
         skipped_keys = False
         systemic = ""
@@ -6940,6 +6973,60 @@ class AutoSwitchEngine:
         )
         return TickOutcome.BLOCKED
 
+    def _dispatch_hook(self, event: AutoSwitchEvent) -> None:
+        if self.dry_run:
+            return
+        if not isinstance(event, (SwitchEvent, AllExhaustedEvent, ResetEvent)):
+            return
+        root_str = self.settings.settings_root
+        root = Path(root_str) if root_str else getattr(self.switcher, "data_root", None) or self.switcher.backup_dir
+        try:
+            hooks = load_hook_settings(root)
+        except Exception:
+            return
+        from ai_quota_swap.hooks import (
+            HOOK_ON_LIMIT,
+            HOOK_ON_RESET,
+            HOOK_ON_SWITCH,
+            fire_hook_async,
+        )
+
+        provider = getattr(self.switcher, "provider_id", "claude")
+        sync = bool(getattr(self, "_sync_hooks", False))
+        if isinstance(event, SwitchEvent) and hooks.on_switch and not event.dry_run:
+            fire_hook_async(
+                hooks.on_switch,
+                HOOK_ON_SWITCH,
+                {
+                    "provider": provider,
+                    "trigger": event.trigger,
+                    "from_account": (event.from_ref or {}).get("number"),
+                    "to_account": (event.to_ref or {}).get("number"),
+                },
+                sync=sync,
+            )
+        elif isinstance(event, AllExhaustedEvent) and hooks.on_limit:
+            fire_hook_async(
+                hooks.on_limit,
+                HOOK_ON_LIMIT,
+                {
+                    "provider": provider,
+                    "earliest_reset_at": event.earliest_reset_at,
+                },
+                sync=sync,
+            )
+        elif isinstance(event, ResetEvent) and hooks.on_reset and not event.dry_run:
+            fire_hook_async(
+                hooks.on_reset,
+                HOOK_ON_RESET,
+                {
+                    "provider": provider,
+                    "account": (event.account or {}).get("number"),
+                    "grant": (event.plan or {}).get("kind"),
+                },
+                sync=sync,
+            )
+
     def _emit(self, event: AutoSwitchEvent) -> None:
         # Every event carries this tick's context for its human text (an
         # event that brought its own keeps it). Human-only: to_json() and
@@ -6947,6 +7034,7 @@ class AutoSwitchEngine:
         if self._context is not None and getattr(event, "context", True) is None:
             event = replace(event, context=self._context)
         self.on_event(event)
+        self._dispatch_hook(event)
 
     # -- loop -------------------------------------------------------------------
 

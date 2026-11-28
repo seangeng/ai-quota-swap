@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-- `qswap where [--json]` and `qswap route [--task KIND] [--caller PROVIDER] [--exclude LIST] [--require-cli] [--json]` report multi-provider fleet capacity across Claude Code, Codex, OpenCode (`opencode.db`), Gemini CLI, Antigravity, Grok Bot, and installed coding agents (Cursor, Copilot, Windsurf, Amp, Aider, Cline), and rank providers by task affinity, remaining headroom, and reset/credit expiry urgency. Every `where`, `route`, and menu bar refresh also writes a secret-free `~/.ai-quota-swap/fleet_status.json` (mode `0600`) for local tools such as Workmesh and desk displays.
+- `qswap where [--json]` and `qswap route [--task KIND] [--caller PROVIDER] [--exclude LIST] [--require-cli] [--json]` report multi-provider fleet capacity and subscription ROI (`roi.multiplier` vs monthly plan cost) across Claude Code, Codex, OpenCode (`opencode.db`), Gemini CLI, Antigravity (dual Gemini + Claude/GPT pools), Grok Bot, and installed coding agents (Cursor, Copilot, Windsurf, Amp, Aider, Cline), ranking providers by task affinity, remaining headroom, and reset/credit expiry urgency. Every `where`, `route`, and menu bar refresh writes a secret-free `~/.ai-quota-swap/fleet_status.json` (mode `0600`).
+- The menu bar adds an **Other AI tools** section and a **Workmesh** submenu showing live delegation pool state, sharing level, and quick toggles.
+- `qswap usage` and the 7-day menu bar chart now ingest OpenCode (`opencode.db` `session_message`) and Gemini CLI (`~/.gemini/tmp/*/chats/session-*.json`) read-only alongside Claude Code and Codex, with bundled Gemini and DeepSeek API pricing (`--provider opencode|gemini`).
+- `qswap codex run ACCOUNT [-- ARGS...]` (M2c) runs `codex` in an isolated per-account `CODEX_HOME` for parallel Codex sessions without touching the live `~/.codex/auth.json`, syncing refreshed tokens back on exit.
+- Wait-vs-switch (`autoswitch.waitMinutes`, `autoswitch.waitMinHeadroomPct`) holds a switch when the active account resets soon and the best alternate is tight, emitting `no-switch` (`reason: "wait-for-reset"`).
+- Lifecycle shell hooks (`hooks.onSwitch`, `hooks.onLimit`, `hooks.onReset`) run user commands asynchronously with sanitized `QSWAP_*` environment variables (skipped in `--dry-run`).
 - `qswap api check ACCOUNT` checks a saved Claude Console key with a free token count. Add `--inference` to send one short, billable-if-accepted message. The menu shows the reason for a failed inference check and labels local spend separately from the monthly budget.
 
 ## 0.1.5

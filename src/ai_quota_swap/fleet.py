@@ -981,6 +981,7 @@ def collect_fleet_snapshot(
 
     today_usd: float | None = None
     seven_day_usd: float | None = None
+    opencode_in_ledger = False
     if cost_summary is not None:
         today_usd = round(float(getattr(cost_summary, "today", 0.0)), 2)
         seven_day_usd = round(float(getattr(cost_summary, "week", 0.0)), 2)
@@ -995,16 +996,63 @@ def collect_fleet_snapshot(
         except Exception:
             pass
 
-    oc_today = float(providers_map["opencode"].get("todayCostUsd") or 0.0)
-    oc_week = float(providers_map["opencode"].get("sevenDayCostUsd") or 0.0)
-    if today_usd is not None:
-        today_usd = round(today_usd + oc_today, 2)
-    elif oc_today > 0:
-        today_usd = round(oc_today, 2)
-    if seven_day_usd is not None:
-        seven_day_usd = round(seven_day_usd + oc_week, 2)
-    elif oc_week > 0:
-        seven_day_usd = round(oc_week, 2)
+    ledger_db = root / "ledger.db"
+    if ledger_db.exists():
+        try:
+            conn = sqlite3.connect(f"file:{ledger_db}?mode=ro", uri=True, timeout=0.5)
+            try:
+                opencode_in_ledger = (
+                    conn.execute(
+                        "SELECT 1 FROM buckets WHERE provider = 'opencode' LIMIT 1"
+                    ).fetchone()
+                    is not None
+                )
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            pass
+
+    if not opencode_in_ledger:
+        oc_today = float(providers_map["opencode"].get("todayCostUsd") or 0.0)
+        oc_week = float(providers_map["opencode"].get("sevenDayCostUsd") or 0.0)
+        if today_usd is not None:
+            today_usd = round(today_usd + oc_today, 2)
+        elif oc_today > 0:
+            today_usd = round(oc_today, 2)
+        if seven_day_usd is not None:
+            seven_day_usd = round(seven_day_usd + oc_week, 2)
+        elif oc_week > 0:
+            seven_day_usd = round(oc_week, 2)
+
+    # Estimate monthly subscription cost and API-equivalent ROI across the fleet.
+    monthly_plan_total = 0.0
+    for pid, info in providers_map.items():
+        if not info.get("installed"):
+            continue
+        cfg = extra_all.get(pid) if isinstance(extra_all.get(pid), dict) else {}
+        if isinstance(cfg.get("monthlyPlanUsd"), (int, float)):
+            monthly_plan_total += max(0.0, float(cfg["monthlyPlanUsd"]))
+        elif isinstance(info.get("monthlyPlanUsd"), (int, float)):
+            monthly_plan_total += max(0.0, float(info["monthlyPlanUsd"]))
+        elif pid in ("claude", "codex"):
+            subs = int(info.get("subscriptionAccounts") or 0)
+            if subs > 0:
+                monthly_plan_total += subs * 200.0
+    monthly_plan_usd = round(monthly_plan_total, 2) if monthly_plan_total > 0 else None
+    projected_monthly_usd = (
+        round(seven_day_usd * (30.0 / 7.0), 2) if seven_day_usd is not None else None
+    )
+    roi_multiplier = (
+        round(projected_monthly_usd / monthly_plan_usd, 2)
+        if monthly_plan_usd and projected_monthly_usd is not None
+        else None
+    )
+    roi = {
+        "monthlyPlanUsd": monthly_plan_usd,
+        "sevenDayValueUsd": seven_day_usd,
+        "projectedMonthlyUsd": projected_monthly_usd,
+        "multiplier": roi_multiplier,
+    }
 
     recommendations = {
         kind: [c.to_json() for c in recommend_providers(providers_map, task_kind=kind)]
@@ -1039,6 +1087,7 @@ def collect_fleet_snapshot(
         "updatedAtMs": int(now_ts * 1000),
         "todayUsd": today_usd,
         "sevenDayUsd": seven_day_usd,
+        "roi": roi,
         "providers": providers_map,
         "recommendations": recommendations,
         "alerts": alerts,
@@ -1102,7 +1151,11 @@ def format_where_text(snapshot: dict[str, Any]) -> str:
     if today is not None or week is not None:
         t_s = f"${today:,.2f}" if today is not None else "n/a"
         w_s = f"${week:,.2f}" if week is not None else "n/a"
-        lines.append(f"\nEstimated value: today {t_s} · 7 days {w_s}")
+        roi = snapshot.get("roi") or {}
+        roi_part = ""
+        if isinstance(roi.get("multiplier"), (int, float)) and isinstance(roi.get("monthlyPlanUsd"), (int, float)):
+            roi_part = f" · ROI {roi['multiplier']:.1f}x on ${roi['monthlyPlanUsd']:,.0f}/mo"
+        lines.append(f"\nEstimated value: today {t_s} · 7 days {w_s}{roi_part}")
 
     recs = (snapshot.get("recommendations") or {}).get("coding") or []
     if recs:

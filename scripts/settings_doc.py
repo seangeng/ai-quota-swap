@@ -25,6 +25,7 @@ SECTIONS = {
     "resets": "Usage resets (both providers)",
     "codex": "Codex",
     "login": "Saved logins",
+    "hooks": "Lifecycle hooks",
     "run": "Sessions",
     "usage": "Usage readings",
     "ui": "Appearance",
@@ -84,6 +85,15 @@ MEANINGS: dict[str, str] = {
         "Also switch when one of these models' weekly limits is reached: one "
         "name (`Fable`), several (`Fable,Opus`) or `all`, as the per-model rows "
         "of `qswap list` name them. Not set: only the 5-hour and 7-day windows count."
+    ),
+    "autoswitch.waitMinutes": (
+        "Wait instead of switching when the active account's binding window resets "
+        "within this many minutes and the best alternate has less headroom than "
+        "`autoswitch.waitMinHeadroomPct`. `0` turns this off."
+    ),
+    "autoswitch.waitMinHeadroomPct": (
+        "Minimum headroom (percent free) an alternate needs before auto-switch jumps "
+        "to it while the active account resets within `autoswitch.waitMinutes`."
     ),
     "ui.theme": (
         "Colours of the dashboard and of command output. `auto` follows the "
@@ -152,6 +162,19 @@ MEANINGS: dict[str, str] = {
         "the account and both ways to renew it: *Sign in again* in the menu, and "
         "`qswap login N`. `0` turns them off."
     ),
+    "hooks.onSwitch": (
+        "Shell command run asynchronously after an automatic switch, with sanitized "
+        "`QSWAP_HOOK_EVENT`, `QSWAP_PROVIDER`, `QSWAP_FROM_ACCOUNT`, `QSWAP_TO_ACCOUNT`, "
+        "and `QSWAP_TRIGGER` environment variables. Skipped in `--dry-run`."
+    ),
+    "hooks.onLimit": (
+        "Shell command run asynchronously when all managed accounts are exhausted, "
+        "with `QSWAP_HOOK_EVENT`, `QSWAP_PROVIDER`, and `QSWAP_EARLIEST_RESET_AT`."
+    ),
+    "hooks.onReset": (
+        "Shell command run asynchronously after auto-switch spends a usage reset, "
+        "with `QSWAP_HOOK_EVENT`, `QSWAP_PROVIDER`, `QSWAP_ACCOUNT`, and `QSWAP_GRANT`."
+    ),
 }
 
 # The value each row's example command sets: valid, and not the default.
@@ -166,6 +189,8 @@ EXAMPLES: dict[str, str] = {
     "autoswitch.unhealthyTicks": "5",
     "autoswitch.watchLoginExpiry": "false",
     "autoswitch.model": "Fable",
+    "autoswitch.waitMinutes": "10",
+    "autoswitch.waitMinHeadroomPct": "20",
     "ui.theme": "light",
     "run.shareHistory": "false",
     "updates.check": "false",
@@ -181,6 +206,9 @@ EXAMPLES: dict[str, str] = {
     "codex.restartDaemon": "false",
     "codex.threshold": "90",
     "login.notifyDays": "5",
+    "hooks.onSwitch": "echo switched",
+    "hooks.onLimit": "echo exhausted",
+    "hooks.onReset": "echo reset",
 }
 
 

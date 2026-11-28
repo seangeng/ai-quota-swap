@@ -26,6 +26,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -47,6 +48,8 @@ from ai_quota_swap.ledger.readers import (
     new_codex_state,
     parse_claude_line,
     parse_codex_line,
+    parse_gemini_session,
+    parse_opencode_message,
 )
 from ai_quota_swap.ledger.store import LedgerStore
 
@@ -138,6 +141,8 @@ class ScanConfig:
     data_root: Path
     claude_roots: list[ClaudeRoot] = field(default_factory=list)
     codex_roots: list[Path] = field(default_factory=list)
+    opencode_db: Path | None = None
+    gemini_roots: list[Path] = field(default_factory=list)
 
 
 def _same_dir(a: Path, b: Path) -> bool:
@@ -182,10 +187,23 @@ def default_config(data_root: Path, registry: dict | None = None) -> ScanConfig:
         )
         roots.append(ClaudeRoot(proj, account))
     codex_home = paths.get_codex_home()
+    codex_roots = [codex_home / "sessions", codex_home / "archived_sessions"]
+    codex_profiles = Path(data_root) / "codex" / "sessions"
+    try:
+        codex_entries = sorted(codex_profiles.iterdir())
+    except OSError:
+        codex_entries = []
+    for prof in codex_entries:
+        for sub in ("sessions", "archived_sessions"):
+            p = prof / sub
+            if p.is_dir() and not any(_same_dir(p, r) for r in codex_roots):
+                codex_roots.append(p)
     return ScanConfig(
         data_root=Path(data_root),
         claude_roots=roots,
-        codex_roots=[codex_home / "sessions", codex_home / "archived_sessions"],
+        codex_roots=codex_roots,
+        opencode_db=paths.get_opencode_db_path(),
+        gemini_roots=[paths.get_gemini_home() / "tmp"],
     )
 
 
@@ -343,6 +361,7 @@ class Scanner:
         try:
             claude_files: list[tuple[str, str | None]] = []
             codex_threads: dict[str, list[str]] = {}
+            gemini_files: list[str] = []
             if "claude" in providers:
                 for root in self.config.claude_roots:
                     for path in _walk(root.path, lambda n: n.endswith(".jsonl"), self._unlisted):
@@ -358,13 +377,24 @@ class Scanner:
                         m = _THREAD_ID.search(os.path.basename(path))
                         key = f"codex-thread:{m.group(1)}" if m else f"codex-file:{path}"
                         codex_threads.setdefault(key, []).append(path)
+            if "gemini" in providers:
+                for root in self.config.gemini_roots:
+                    for path in _walk(
+                        root,
+                        lambda n: n.startswith("session-") and n.endswith(".json"),
+                        self._unlisted,
+                    ):
+                        gemini_files.append(path)
             # One stat per file, in parallel; it follows symlinks, so the
             # mtime is the target's: the bytes a read would see.
             stats = _stat_all(
-                [p for p, _a in claude_files] + [p for c in codex_threads.values() for p in c]
+                [p for p, _a in claude_files]
+                + [p for c in codex_threads.values() for p in c]
+                + gemini_files
             )
             claude_cursors = self.store.cursors("claude") if claude_files else {}
             codex_cursors = self.store.cursors("codex") if codex_threads else {}
+            gemini_cursors = self.store.cursors("gemini") if gemini_files else {}
             # What to read: (mtime, cursor key, provider, path, stat, files,
             # account); files counts a Codex thread's copies. Newest first.
             work: list[tuple[int, str, str, str, os.stat_result, int, str | None]] = []
@@ -384,13 +414,25 @@ class Scanner:
                 path, st = chosen
                 if not self._outside_window(st, cutoff_ns, codex_cursors.get(key), path):
                     work.append((st.st_mtime_ns, key, "codex", path, st, len(candidates), None))
+            for path in gemini_files:
+                st = stats[path]
+                if st is None:
+                    self.stats.files_seen += 1
+                    self._missing(path)
+                    continue
+                if not self._outside_window(st, cutoff_ns, gemini_cursors.get(path), path):
+                    work.append((st.st_mtime_ns, path, "gemini", path, st, 1, None))
             work.sort(key=lambda w: (-w[0], w[1]))
             self._total_files = self.stats.files_seen + sum(w[5] for w in work)
             for _mtime, key, provider, path, st, files, account in work:
                 if provider == "claude":
                     self._claude_file(path, account, claude_cursors.get(key), st)
-                else:
+                elif provider == "codex":
                     self._codex_thread(key, path, st, files, codex_cursors.get(key))
+                elif provider == "gemini":
+                    self._gemini_file(path, gemini_cursors.get(key), st)
+            if "opencode" in providers and self.config.opencode_db is not None:
+                self._opencode_db(self.config.opencode_db, cutoff_ns)
             self._flush()
         except KeyboardInterrupt:
             self.stats.interrupted = True
@@ -638,6 +680,100 @@ class Scanner:
             return -1
         return offset if last == b"\n" else -1
 
+    # -- Gemini CLI -----------------------------------------------------------
+
+    def _gemini_file(
+        self, path: str, cursor: tuple | None, st: os.stat_result
+    ) -> None:
+        self.stats.files_seen += 1
+        inode, size, mtime = _ino(st), st.st_size, st.st_mtime_ns
+        if cursor is not None:
+            c_inode, c_size, c_mtime, _offset, _state = cursor
+            if c_inode == inode and c_size == size and c_mtime == mtime:
+                return
+        try:
+            raw = Path(path).read_bytes()
+        except OSError:
+            self._missing(path)
+            return
+        self.stats.files_read += 1
+        self.stats.bytes_read += len(raw)
+        self._batch.bytes += len(raw)
+        for ev in parse_gemini_session(raw, path_hint=os.path.basename(path)):
+            self._batch.events.append(("gemini", ev))
+        self._batch.cursors[path] = ("gemini", inode, size, mtime, len(raw), None)
+        if self._batch_full():
+            self._flush()
+        self._maybe_progress()
+
+    # -- OpenCode (SQLite opencode.db) ----------------------------------------
+
+    def _opencode_db(self, db_path: Path, cutoff_ns: int | None) -> None:
+        st = _stat(str(db_path))
+        if st is None:
+            return
+        wal_st = _stat(f"{db_path}-wal")
+        effective_mtime = max(st.st_mtime_ns, wal_st.st_mtime_ns if wal_st else 0)
+        effective_size = st.st_size + (wal_st.st_size if wal_st else 0)
+        self.stats.files_seen += 1
+        path_key = str(db_path)
+        cursors = self.store.cursors("opencode")
+        cursor = cursors.get(path_key)
+        inode = _ino(st)
+        if cursor is not None:
+            c_inode, c_size, c_mtime, _offset, _state = cursor
+            if c_inode == inode and c_size == effective_size and c_mtime == effective_mtime:
+                return
+        cutoff_ms = int(cutoff_ns // 1_000_000) if cutoff_ns is not None else 0
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.0)
+        except sqlite3.Error:
+            return
+        self.stats.files_read += 1
+        try:
+            tables = {
+                r[0]
+                for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            }
+            if "session_message" not in tables:
+                return
+            if "session_v2" in tables:
+                sql = (
+                    "SELECT m.id, m.session_id, m.time_created, m.data, COALESCE(s.directory, '') "
+                    "FROM session_message m LEFT JOIN session_v2 s ON s.id = m.session_id "
+                    "WHERE m.type = 'assistant' AND m.time_created >= ?"
+                )
+            else:
+                sql = (
+                    "SELECT id, session_id, time_created, data, '' "
+                    "FROM session_message WHERE type = 'assistant' AND time_created >= ?"
+                )
+            for msg_id, session_id, created_ms, data_raw, directory in conn.execute(
+                sql, (cutoff_ms,)
+            ):
+                if isinstance(data_raw, (str, bytes)):
+                    self.stats.bytes_read += len(data_raw)
+                    self._batch.bytes += len(data_raw)
+                ev = parse_opencode_message(
+                    str(msg_id or ""),
+                    str(session_id or ""),
+                    created_ms,
+                    data_raw,
+                    str(directory or ""),
+                )
+                if ev is not None:
+                    self._batch.events.append(("opencode", ev))
+                if self._batch_full():
+                    self._flush()
+            self._batch.cursors[path_key] = (
+                "opencode", inode, effective_size, effective_mtime, effective_size, None,
+            )
+        except sqlite3.Error:
+            return
+        finally:
+            conn.close()
+        self._maybe_progress()
+
     # -- batches --------------------------------------------------------------
 
     def _batch_full(self) -> bool:
@@ -683,12 +819,15 @@ class Scanner:
                     continue
                 seen_rows.append((key, ev.output))
                 account = ev.account
-                if account is None:
+                log = self.logs.get(provider)
+                if account is None and log is not None:
                     # A qswap run session on a key, by its launch record;
                     # else the account the log says was live.
-                    account = self.logs[provider].launch_account(ev.session, ev.ts)
+                    account = log.launch_account(ev.session, ev.ts)
+                if account is None and log is not None:
+                    account = log.account_at(ev.ts)
                 if account is None:
-                    account = self.logs[provider].account_at(ev.ts)
+                    account = ""
                 bkey = (
                     provider, int(ev.ts // 3600), account, ev.model, ev.project, ev.session,
                 )

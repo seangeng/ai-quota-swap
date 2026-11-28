@@ -17,6 +17,7 @@ from ai_quota_swap.settings import (
     atomic_write_json,
     AutoSwitchSettings,
     CodexSettings,
+    HookSettings,
     LoginSettings,
     RunSettings,
     UiSettings,
@@ -363,6 +364,7 @@ class TestSettingSpecs:
             "resets": ResetSettings(),
             "codex": CodexSettings(),
             "login": LoginSettings(),
+            "hooks": HookSettings(),
         }
         for spec in SETTING_SPECS.values():
             assert spec.default == getattr(sources[spec.section], spec.field)

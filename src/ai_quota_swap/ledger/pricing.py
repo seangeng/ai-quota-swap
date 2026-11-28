@@ -57,6 +57,8 @@ from pathlib import Path
 PRICES_FETCHED = "2026-11-10"
 ANTHROPIC_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing"
 OPENAI_SOURCE = "https://developers.openai.com/api/docs/pricing"
+GOOGLE_SOURCE = "https://ai.google.dev/gemini-api/docs/pricing"
+DEEPSEEK_SOURCE = "https://api-docs.deepseek.com/quick_start/pricing"
 OVERRIDE_FILENAME = "pricing.json"
 
 # Suffix the Claude reader appends to a model id for a fast-mode request.
@@ -197,24 +199,53 @@ OPENAI: dict[str, Price] = {
     "o3": _o(2, 0.50, 8),
 }
 
-BUNDLED: dict[str, Price] = {**ANTHROPIC, **OPENAI}
+# Google Gemini API Standard tier, short context (<=200k tokens).
+GOOGLE: dict[str, Price] = {
+    "gemini-3-pro": _o(2.00, 0.20, 12.00),
+    "gemini-3-flash": _o(0.50, 0.05, 3.00),
+    "gemini-3.1-pro": _o(2.00, 0.20, 12.00),
+    "gemini-3.1-flash": _o(0.50, 0.05, 3.00),
+    "gemini-2.5-pro": _o(1.25, 0.125, 10.00),
+    "gemini-2.5-flash": _o(0.30, 0.03, 2.50),
+    "gemini-2.5-flash-lite": _o(0.10, 0.01, 0.40),
+    "gemini-2.0-flash": _o(0.10, 0.025, 0.40),
+}
+
+# DeepSeek API standard pricing (also matches OpenCode DeepSeek models).
+DEEPSEEK: dict[str, Price] = {
+    "deepseek-v4.1-flash": _o(0.28, 0.028, 0.42),
+    "deepseek-v4.1": _o(0.28, 0.028, 0.42),
+    "deepseek-v4": _o(0.28, 0.028, 0.42),
+    "deepseek-v3.2": _o(0.28, 0.028, 0.42),
+    "deepseek-v3": _o(0.27, 0.07, 1.10),
+    "deepseek-chat": _o(0.27, 0.07, 1.10),
+    "deepseek-reasoner": _o(0.55, 0.14, 2.19),
+    "deepseek-r1": _o(0.55, 0.14, 2.19),
+}
+
+BUNDLED: dict[str, Price] = {**ANTHROPIC, **OPENAI, **GOOGLE, **DEEPSEEK}
 
 _SNAPSHOT = re.compile(r"^[-@]\d{4}")
+_VARIANT_SUFFIX = re.compile(r"-(?:preview|exp|latest|abliterated)(?:-[a-z0-9.-]+)?$")
 _BEDROCK_SUFFIX = re.compile(r"-v\d+(:\d+)?$")
 _PRICE_FIELDS = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
 
 
 def normalize_model(model: str) -> str:
-    """Lower-case, and strip cloud prefixes and context-window tags.
+    """Lower-case, and strip cloud/router prefixes and context-window tags.
 
     ``us.anthropic.claude-opus-4-5-20251101-v1:0`` -> ``claude-opus-4-5-20251101``;
-    ``claude-opus-5-5[1m]`` -> ``claude-opus-5-5``.
+    ``claude-opus-5-5[1m]`` -> ``claude-opus-5-5``;
+    ``google/gemini-2.5-pro-preview`` -> ``gemini-2.5-pro``.
     """
     m = model.strip().lower()
     if "anthropic." in m:
         m = m.split("anthropic.", 1)[1]
+    elif "/" in m and not m.endswith((FAST_SUFFIX, LONG_SUFFIX)):
+        m = m.rsplit("/", 1)[1]
     m = re.sub(r"\[[^\]]*\]$", "", m)
     m = _BEDROCK_SUFFIX.sub("", m)
+    m = _VARIANT_SUFFIX.sub("", m)
     return m
 
 
